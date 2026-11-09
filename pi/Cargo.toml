@@ -28,4 +28,4 @@ nix = { version = "0.31.3", features = ["fs", "hostname"] }
 rumqttc = { version = "0.25.1", default-features = false }
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
-tokio = { version = "1.54.1", features = ["rt", "macros", "signal", "time", "net", "sync"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "signal", "time", "net", "sync", "io-util"] }

@@ -5,6 +5,7 @@ mod api;
 mod db;
 mod loeschen;
 mod logger;
+mod rest;
 
 use clap::{Parser, Subcommand};
 

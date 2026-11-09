@@ -14,7 +14,7 @@ use tokio::{
     sync::mpsc,
 };
 
-use crate::db;
+use crate::{db, rest};
 
 fn env(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
@@ -29,6 +29,9 @@ struct Config {
     status_topic: String,
     flush: Duration,
     warn_after: Duration,
+    /// AMIS-Reader fuer die Ersatzabfrage per REST (leer = aus)
+    amis_host: String,
+    fallback_after: Duration,
 }
 
 impl Config {
@@ -42,6 +45,8 @@ impl Config {
             status_topic: env("MQTT_STATUS_TOPIC", "amis/status"),
             flush: Duration::from_secs(env("FLUSH_SECONDS", "10").parse().unwrap_or(10)),
             warn_after: Duration::from_secs(env("WARN_AFTER", "60").parse().unwrap_or(60)),
+            amis_host: env("AMIS_HOST", "10.0.0.99"),
+            fallback_after: Duration::from_secs(env("FALLBACK_AFTER", "5").parse().unwrap_or(5)),
         }
     }
 }
@@ -107,6 +112,21 @@ pub async fn run() -> Result<()> {
         }
     });
 
+    // Ersatzweg per REST, falls der AMIS-Reader nicht mehr per MQTT liefert
+    let last_mqtt = rest::LastMqtt::new();
+    last_mqtt.touch();
+    let (rest_tx, mut rest_rx) = mpsc::channel::<db::Row>(100);
+    if cfg.amis_host.is_empty() {
+        drop(rest_tx);
+    } else {
+        tokio::spawn(rest::poll(
+            cfg.amis_host.clone(),
+            cfg.fallback_after,
+            last_mqtt.clone(),
+            rest_tx,
+        ));
+    }
+
     let mut term = signal(SignalKind::terminate())?;
     let mut int = signal(SignalKind::interrupt())?;
     let mut tick = tokio::time::interval(cfg.flush);
@@ -137,6 +157,7 @@ pub async fn run() -> Result<()> {
                         .and_then(|v| db::row_from_json(&v))
                     {
                         last_msg = Instant::now();
+                        last_mqtt.touch();
                         pending.rows.push(row);
                     } else {
                         eprintln!("WARNUNG Unbrauchbare Nachricht: {}",
@@ -159,6 +180,11 @@ pub async fn run() -> Result<()> {
                 }
                 None => break,
             },
+            Some(row) = rest_rx.recv() => {
+                // doppelte Sekunden (MQTT und REST) verwirft die Datenbank
+                last_msg = Instant::now();
+                pending.rows.push(row);
+            }
             _ = tick.tick() => {
                 flush(&mut con, &client, &mut pending).await;
                 let quiet = last_msg.elapsed();
