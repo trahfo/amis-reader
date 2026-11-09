@@ -1,0 +1,31 @@
+[package]
+name = "amis"
+version = "0.1.0"
+edition = "2024"
+description = "AMIS-Reader: MQTT-Logger, HTTP-API und Loeschbefehl fuer den Raspberry Pi"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+string_slice = "warn"
+let_underscore_must_use = "warn"
+
+[dependencies]
+anyhow = "1.0.104"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "query"] }
+chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
+clap = { version = "4.6.7", features = ["derive", "env"] }
+nix = { version = "0.31.3", features = ["fs", "hostname"] }
+rumqttc = { version = "0.25.1", default-features = false }
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "signal", "time", "net", "sync"] }

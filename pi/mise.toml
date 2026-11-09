@@ -1,0 +1,6 @@
+# Werkzeuge fuer den AMIS-Logger (gleiche Versionen wie das Aktien-Projekt)
+[tools]
+rust = { version = "1.99.1", components = "clippy,rustfmt", targets = "arm-unknown-linux-musleabihf" }
+zig = "0.17.1"
+"cargo:cargo-zigbuild" = "0.24.1"
+shellcheck = "0.11.0"

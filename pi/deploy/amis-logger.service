@@ -7,7 +7,7 @@ Wants=network-online.target mosquitto.service
 User=pi
 WorkingDirectory=/opt/amis
 EnvironmentFile=-/etc/amis.env
-ExecStart=/usr/bin/python3 /opt/amis/amis_logger.py
+ExecStart=/opt/amis/amis logger
 Restart=always
 RestartSec=5
 

@@ -5,8 +5,7 @@ After=network-online.target amis-logger.service
 [Service]
 User=pi
 WorkingDirectory=/opt/amis
-EnvironmentFile=-/etc/amis.env
-ExecStart=/usr/bin/python3 /opt/amis/amis_api.py
+ExecStart=/opt/amis/amis api
 Restart=always
 RestartSec=5
 

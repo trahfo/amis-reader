@@ -11,22 +11,31 @@ AMIS-Reader --MQTT (Port 1883, mit Passwort)--> Mosquitto auf dem Pi
    amis-api (Port 8001) liest die Datenbank
 ```
 
-Lückenlos: Der Logger ist beim Broker mit fester Sitzung angemeldet (QoS 1).
-Ist er kurz weg (Neustart, Update), hält Mosquitto bis zu 200.000 Nachrichten
-(gut 2 Tage) zurück und liefert sie nach. Das Passwort des Benutzers `logger`
+Lückenlos: Der Logger ist beim Broker mit fester Sitzung angemeldet (QoS 1)
+und bestätigt jede Nachricht erst, wenn sie in der Datenbank steht. Ist er weg
+(Neustart, Update, Absturz), hält Mosquitto bis zu 200.000 Nachrichten (gut
+2 Tage) zurück und liefert sie nach. Das Passwort des Benutzers `logger`
 erzeugt `install.sh` zufällig und legt es in `/etc/amis.env` ab (nur root).
-Lücken entstehen nur, wenn der Pi selbst oder das WLAN ausfällt – der
-AMIS-Reader puffert nicht.
+
+Lücken entstehen, wenn der AMIS-Reader nicht mit dem Broker verbunden ist – er
+puffert nicht: bei Ausfall von Pi, WLAN oder AMIS, und nach jedem Neustart von
+Mosquitto (der AMIS verbindet sich erst nach 15–60 s neu). `install.sh` startet
+Mosquitto deshalb nur neu, wenn sich dessen Konfiguration ändert.
 
 ## Bestandteile
 
-| Datei | Zweck |
+Ein Rust-Programm `amis` (statisch gebaut für den Pi Zero, ARMv6) mit drei
+Unterbefehlen:
+
+| Aufruf | Zweck |
 |---|---|
-| `amis_logger.py` | Dienst `amis-logger`: MQTT-Topic `amis/zaehler` → SQLite, schreibt alle 10 s gesammelt |
-| `amis_api.py` | Dienst `amis-api`: HTTP-API auf Port 8001 (nur lesend) |
-| `amis_loeschen.py` | Befehl `amis-loeschen`: löscht alte Daten, zeigt freien Speicher |
-| `amis_db.py` | gemeinsame Datenbank-Funktionen |
-| `deploy/` | Mosquitto-Konfiguration, systemd-Dienste, `install.sh` |
+| `amis logger` (`src/logger.rs`) | Dienst `amis-logger`: MQTT-Topic `amis/zaehler` → SQLite, schreibt alle 10 s gesammelt |
+| `amis api` (`src/api.rs`) | Dienst `amis-api`: HTTP-API auf Port 8001 (nur lesend) |
+| `amis loeschen` (`src/loeschen.rs`) | Befehl `amis-loeschen`: löscht alte Daten, zeigt freien Speicher |
+
+`src/db.rs` enthält die gemeinsamen Datenbank-Funktionen, `deploy/` die
+Mosquitto-Konfiguration, die systemd-Dienste und `install.sh`. Die Werkzeuge
+(Rust, zig, cargo-zigbuild) stehen in `mise.toml`.
 
 Zeitbasis: Der AMIS-Reader liefert die Ortszeit des Zählers als Sekunden seit
 1970. Ein Tag beginnt um 00:00 Zählerzeit, wie in den bisherigen CSV-Dateien.
@@ -34,10 +43,13 @@ Zeitbasis: Der AMIS-Reader liefert die Ortszeit des Zählers als Sekunden seit
 ## Installieren / aktualisieren (aus WSL Ubuntu)
 
 ```bash
-cd ~/amis-reader
-rsync -a --delete --exclude __pycache__ pi/ pi@10.0.0.59:/tmp/amis/
-ssh -t pi@10.0.0.59 'sudo rsync -a --delete /tmp/amis/ /opt/amis/ && sudo sh /opt/amis/deploy/install.sh'
+cd ~/amis-reader/pi
+./deploy.sh
 ```
+
+Baut `amis` für den Pi, kopiert es nach `/opt/amis` und führt
+`deploy/install.sh` aus. Prüfen und testen am PC:
+`mise exec -- cargo clippy --all-targets && mise exec -- cargo test`.
 
 Passwort für den AMIS-Reader am Broker anlegen oder ändern (fragt zweimal):
 
