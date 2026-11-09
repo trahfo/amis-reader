@@ -82,7 +82,7 @@ def flush(con):
 def make_client():
     cid = f"amis-logger-{os.uname().nodename}"
     try:
-        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION1, client_id=cid, clean_session=False)
+        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=cid, clean_session=False)
     except AttributeError:  # paho-mqtt < 2.0
         c = mqtt.Client(client_id=cid, clean_session=False)
     c.on_connect = on_connect
