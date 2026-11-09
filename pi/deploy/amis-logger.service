@@ -1,0 +1,15 @@
+[Unit]
+Description=AMIS-Logger (MQTT -> SQLite)
+After=network-online.target mosquitto.service
+Wants=network-online.target mosquitto.service
+
+[Service]
+User=pi
+WorkingDirectory=/opt/amis
+EnvironmentFile=-/etc/amis.env
+ExecStart=/usr/bin/python3 /opt/amis/amis_logger.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
