@@ -7,9 +7,16 @@ mehr laufen.
 
 ```
 AMIS-Reader --MQTT (Port 1883, mit Passwort)--> Mosquitto auf dem Pi
-   Mosquitto --(127.0.0.1:1884)--> amis-logger --> /home/pi/amis/amis.db
+   Mosquitto --(Benutzer "logger")--> amis-logger --> /home/pi/amis/amis.db
    amis-api (Port 8001) liest die Datenbank
 ```
+
+Lückenlos: Der Logger ist beim Broker mit fester Sitzung angemeldet (QoS 1).
+Ist er kurz weg (Neustart, Update), hält Mosquitto bis zu 200.000 Nachrichten
+(gut 2 Tage) zurück und liefert sie nach. Das Passwort des Benutzers `logger`
+erzeugt `install.sh` zufällig und legt es in `/etc/amis.env` ab (nur root).
+Lücken entstehen nur, wenn der Pi selbst oder das WLAN ausfällt – der
+AMIS-Reader puffert nicht.
 
 ## Bestandteile
 
@@ -35,7 +42,7 @@ ssh -t pi@10.0.0.59 'sudo rsync -a --delete /tmp/amis/ /opt/amis/ && sudo sh /op
 Passwort für den AMIS-Reader am Broker anlegen oder ändern (fragt zweimal):
 
 ```bash
-ssh -t pi@10.0.0.59 'sudo mosquitto_passwd /etc/mosquitto/passwd amis && sudo systemctl reload mosquitto'
+ssh -t pi@10.0.0.59 'sudo mosquitto_passwd /etc/mosquitto/passwd amis && sudo systemctl restart mosquitto'
 ```
 
 Einstellungen im AMIS-Webinterface (`http://10.0.0.99` → MQTT):
@@ -74,5 +81,5 @@ freien Speicher. Heute und gestern werden nie gelöscht. Ohne Datum zeigt
 
 ```bash
 ssh pi@10.0.0.59 'systemctl status mosquitto amis-logger amis-api --no-pager; journalctl -u amis-logger -n 20 --no-pager'
-ssh pi@10.0.0.59 'mosquitto_sub -p 1884 -t "amis/#" -v -C 3'
+ssh pi@10.0.0.59 'sudo sh -c ". /etc/amis.env; mosquitto_sub -u \$MQTT_USER -P \$MQTT_PASSWORD -t amis/zaehler -v -C 3"'
 ```

@@ -7,8 +7,15 @@ install -m 644 /opt/amis/deploy/amis-mosquitto.conf /etc/mosquitto/conf.d/amis.c
 if [ ! -f /etc/mosquitto/passwd ]; then
   touch /etc/mosquitto/passwd
 fi
-chown root:mosquitto /etc/mosquitto/passwd
-chmod 640 /etc/mosquitto/passwd
+# eigener Broker-Zugang fuer den Logger mit Zufallspasswort (nur auf dem Pi)
+if ! grep -q '^logger:' /etc/mosquitto/passwd || [ ! -f /etc/amis.env ]; then
+  pw=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
+  mosquitto_passwd -b /etc/mosquitto/passwd logger "$pw"
+  printf 'MQTT_USER=logger\nMQTT_PASSWORD=%s\n' "$pw" > /etc/amis.env
+fi
+chown mosquitto:mosquitto /etc/mosquitto/passwd
+chmod 600 /etc/mosquitto/passwd
+chmod 600 /etc/amis.env
 install -m 644 /opt/amis/deploy/amis-logger.service /etc/systemd/system/
 install -m 644 /opt/amis/deploy/amis-api.service /etc/systemd/system/
 printf '#!/bin/sh\nexec /usr/bin/python3 /opt/amis/amis_loeschen.py "$@"\n' > /usr/local/bin/amis-loeschen

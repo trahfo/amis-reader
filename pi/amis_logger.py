@@ -18,7 +18,9 @@ import paho.mqtt.client as mqtt
 import amis_db
 
 MQTT_HOST = os.environ.get("MQTT_HOST", "127.0.0.1")
-MQTT_PORT = int(os.environ.get("MQTT_PORT", "1884"))
+MQTT_PORT = int(os.environ.get("MQTT_PORT", "1883"))
+MQTT_USER = os.environ.get("MQTT_USER")
+MQTT_PASSWORD = os.environ.get("MQTT_PASSWORD")
 MQTT_TOPIC = os.environ.get("MQTT_TOPIC", "amis/zaehler")
 MQTT_STATUS_TOPIC = os.environ.get("MQTT_STATUS_TOPIC", "amis/status")
 FLUSH_SECONDS = float(os.environ.get("FLUSH_SECONDS", "10"))
@@ -89,6 +91,8 @@ def make_client():
     c.on_disconnect = on_disconnect
     c.on_message = on_message
     c.reconnect_delay_set(1, 30)
+    if MQTT_USER:
+        c.username_pw_set(MQTT_USER, MQTT_PASSWORD)
     return c
 
 
