@@ -32,6 +32,9 @@ struct Config {
     /// AMIS-Reader fuer die Ersatzabfrage per REST (leer = aus)
     amis_host: String,
     fallback_after: Duration,
+    /// AMIS neu starten nach so langer MQTT-Stille (0 = nie)
+    restart_after: u64,
+    restart_cooldown: Duration,
 }
 
 impl Config {
@@ -47,6 +50,10 @@ impl Config {
             warn_after: Duration::from_secs(env("WARN_AFTER", "60").parse().unwrap_or(60)),
             amis_host: env("AMIS_HOST", "10.0.0.99"),
             fallback_after: Duration::from_secs(env("FALLBACK_AFTER", "5").parse().unwrap_or(5)),
+            restart_after: env("RESTART_AFTER", "120").parse().unwrap_or(120),
+            restart_cooldown: Duration::from_secs(
+                env("RESTART_COOLDOWN", "1800").parse().unwrap_or(1800),
+            ),
         }
     }
 }
@@ -113,18 +120,21 @@ pub async fn run() -> Result<()> {
     });
 
     // Ersatzweg per REST, falls der AMIS-Reader nicht mehr per MQTT liefert
-    let last_mqtt = rest::LastMqtt::new();
-    last_mqtt.touch();
+    // und Waechter, der ihn bei laengerer MQTT-Stille neu startet
+    let watch = rest::Watch::new();
+    watch.mqtt_value();
     let (rest_tx, mut rest_rx) = mpsc::channel::<db::Row>(100);
     if cfg.amis_host.is_empty() {
         drop(rest_tx);
     } else {
-        tokio::spawn(rest::poll(
-            cfg.amis_host.clone(),
-            cfg.fallback_after,
-            last_mqtt.clone(),
-            rest_tx,
-        ));
+        let settings = rest::Settings {
+            host: cfg.amis_host.clone(),
+            fallback_after: cfg.fallback_after,
+            restart_after: (cfg.restart_after > 0)
+                .then_some(Duration::from_secs(cfg.restart_after)),
+            restart_cooldown: cfg.restart_cooldown,
+        };
+        tokio::spawn(rest::watch(settings, watch.clone(), rest_tx));
     }
 
     let mut term = signal(SignalKind::terminate())?;
@@ -145,6 +155,7 @@ pub async fn run() -> Result<()> {
                     println!("Mit Broker {}:{} verbunden (Sitzung vorhanden: {})",
                         cfg.host, cfg.port, ack.session_present);
                     connected = true;
+                    watch.set_broker(true);
                     client.subscribe(&cfg.topic, QoS::AtLeastOnce).await?;
                     client.subscribe(&cfg.status_topic, QoS::AtLeastOnce).await?;
                 }
@@ -157,7 +168,7 @@ pub async fn run() -> Result<()> {
                         .and_then(|v| db::row_from_json(&v))
                     {
                         last_msg = Instant::now();
-                        last_mqtt.touch();
+                        watch.mqtt_value();
                         pending.rows.push(row);
                     } else {
                         eprintln!("WARNUNG Unbrauchbare Nachricht: {}",
@@ -174,6 +185,7 @@ pub async fn run() -> Result<()> {
                         eprintln!("WARNUNG Verbindung zum Broker getrennt ({e}) - verbinde neu");
                         connected = false;
                     }
+                    watch.set_broker(false);
                     // nach Neuverbindung liefert der Broker Unbestaetigtes erneut;
                     // alte Paket-Nummern duerfen nicht mehr bestaetigt werden
                     pending.acks.clear();

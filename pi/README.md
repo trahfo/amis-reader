@@ -17,10 +17,25 @@ und bestätigt jede Nachricht erst, wenn sie in der Datenbank steht. Ist er weg
 2 Tage) zurück und liefert sie nach. Das Passwort des Benutzers `logger`
 erzeugt `install.sh` zufällig und legt es in `/etc/amis.env` ab (nur root).
 
-Lücken entstehen, wenn der AMIS-Reader nicht mit dem Broker verbunden ist – er
-puffert nicht: bei Ausfall von Pi, WLAN oder AMIS, und nach jedem Neustart von
-Mosquitto (der AMIS verbindet sich erst nach 15–60 s neu). `install.sh` startet
-Mosquitto deshalb nur neu, wenn sich dessen Konfiguration ändert.
+Die AMIS-Firmware verbindet sich nach einem Abbruch (z. B. WLAN-Störung) nicht
+immer neu mit dem Broker. Deshalb überwacht der Logger MQTT:
+
+- **Ersatzabfrage:** Kommt 5 s nichts per MQTT, holt er die Werte alle 0,4 s
+  direkt von `http://10.0.0.99/rest` (überlappend, je 1,5 s Wartezeit).
+  Doppelte Sekunden verwirft die Datenbank.
+- **Automatischer Neustart:** Schweigt MQTT 2 Minuten, obwohl der AMIS per REST
+  antwortet und der Logger mit dem Broker verbunden ist, startet er den AMIS neu
+  (wie der Knopf „Neustart“ im Webinterface, per WebSocket). Danach mindestens
+  30 Minuten Pause bis zum nächsten automatischen Neustart.
+- Einstellbar in `/etc/amis.env`: `FALLBACK_AFTER` (5), `RESTART_AFTER`
+  (120, 0 = aus), `RESTART_COOLDOWN` (1800), `AMIS_HOST` (10.0.0.99, leer = aus).
+
+Lücken entstehen nur, wenn der AMIS weder per MQTT noch per REST erreichbar ist
+(Ausfall von Pi, WLAN oder AMIS), während eines AMIS-Neustarts (~30 s) und nach
+einem Neustart von Mosquitto. `install.sh` startet Mosquitto deshalb nur neu,
+wenn sich dessen Konfiguration ändert.
+
+AMIS-Reader von Hand neu starten: `ssh pi@10.0.0.59 amis-neustart`
 
 ## Bestandteile
 

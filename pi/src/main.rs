@@ -33,6 +33,12 @@ enum Cmd {
         #[arg(long)]
         ja: bool,
     },
+    /// AMIS-Reader neu starten (wie der Knopf "Neustart" in seiner Weboberflaeche)
+    Neustart {
+        /// Adresse des AMIS-Readers
+        #[arg(long, env = "AMIS_HOST", default_value = "10.0.0.99")]
+        host: String,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -46,5 +52,12 @@ fn main() -> anyhow::Result<()> {
         Cmd::Logger => rt()?.block_on(logger::run()),
         Cmd::Api => rt()?.block_on(api::run()),
         Cmd::Loeschen { datum, ja } => std::process::exit(loeschen::run(datum.as_deref(), ja)?),
+        Cmd::Neustart { host } => {
+            rt()?.block_on(rest::restart_amis(&host))?;
+            println!(
+                "Neustart-Befehl an {host} gesendet - der AMIS-Reader ist in etwa 30 s wieder da."
+            );
+            Ok(())
+        }
     }
 }

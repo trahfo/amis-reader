@@ -29,7 +29,8 @@ chmod 755 /opt/amis /opt/amis/amis
 install -m 644 /opt/amis/deploy/amis-logger.service /etc/systemd/system/
 install -m 644 /opt/amis/deploy/amis-api.service /etc/systemd/system/
 printf '#!/bin/sh\nexec /opt/amis/amis loeschen "$@"\n' > /usr/local/bin/amis-loeschen
-chmod 755 /usr/local/bin/amis-loeschen
+printf '#!/bin/sh\nexec /opt/amis/amis neustart "$@"\n' > /usr/local/bin/amis-neustart
+chmod 755 /usr/local/bin/amis-loeschen /usr/local/bin/amis-neustart
 install -d -o pi -g pi /home/pi/amis
 systemctl daemon-reload
 systemctl enable mosquitto amis-logger amis-api
