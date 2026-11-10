@@ -435,7 +435,7 @@ pub async fn run() -> Result<()> {
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(8001);
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
+    let listener = tokio::net::TcpListener::bind(("::", port)).await?;
     println!("AMIS-API laeuft auf Port {port}");
     axum::serve(listener, app).await?;
     Ok(())
