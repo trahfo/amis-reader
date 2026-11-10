@@ -118,6 +118,18 @@ fn kilo(x: Option<i64>) -> Option<f64> {
     x.map(|v| v as f64 / 1000.0)
 }
 
+/// Lueckenzeile: Ist seit dem letzten Wert mehr als GAP_MARK vergangen, steht
+/// vor dem neuen Wert eine leere Zeile mit der Zeit 1 s davor - so sieht man
+/// den Ausfall auch in Diagrammen.
+const GAP_MARK: i64 = 30;
+
+fn gap_line(prev_ts: Option<i64>, ts: i64) -> Option<String> {
+    prev_ts
+        .filter(|p| ts - p > GAP_MARK)
+        .map(|_| format!("{};;;;;;;
+", db::time_text(ts - 1)))
+}
+
 /// Format wie die bisherigen Dateien in C:\so\strom (Werte in kWh / kW).
 fn day_csv(con: &Connection, day: NaiveDate) -> Result<String> {
     let rows = day_rows(con, day)?;
@@ -133,7 +145,14 @@ fn day_csv(con: &Connection, day: NaiveDate) -> Result<String> {
     let mut out = String::from(
         "Zeit;Bezug;Speisung;Verbrauch;Einspeisung;Saldo;Tagesbezug;Tagesspeisung\r\n",
     );
+    let mut prev_ts: Option<i64> = None;
     for r in rows {
+        if let Some(t) = r[0] {
+            if let Some(line) = gap_line(prev_ts, t) {
+                out.push_str(&line);
+            }
+            prev_ts = Some(t);
+        }
         let [ts, bezug, speisung, _, _, p1, p2, _, _, saldo] = r;
         let diff = |now: Option<i64>, base: Option<i64>| kilo(now.zip(base).map(|(n, b)| n - b));
         let (tb, tsp) = match prev {
@@ -342,5 +361,17 @@ mod tests {
         assert_eq!(num(Some(3.0)), "3.0");
         assert_eq!(num(Some(-0.006)), "-0.006");
         assert_eq!(num(None), "");
+    }
+
+    #[test]
+    fn gap_marker() {
+        let t = 8 * 3600 + 20 * 60 + 39; // 08:20:39
+        assert_eq!(gap_line(None, t), None);
+        assert_eq!(gap_line(Some(t - 30), t), None);
+        assert_eq!(
+            gap_line(Some(t - 985), t).as_deref(),
+            Some("08:20:38;;;;;;;
+")
+        );
     }
 }
