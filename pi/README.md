@@ -45,7 +45,7 @@ Unterbefehlen:
 | Aufruf | Zweck |
 |---|---|
 | `amis logger` (`src/logger.rs`) | Dienst `amis-logger`: MQTT-Topic `amis/zaehler` → SQLite, schreibt alle 10 s gesammelt |
-| `amis api` (`src/api.rs`) | Dienst `amis-api`: HTTP-API auf Port 8001 (nur lesend) |
+| `amis api` (`src/api.rs`, `src/web/index.html`) | Dienst `amis-api`: Webseite und HTTP-API auf Port 8001 |
 | `amis loeschen` (`src/loeschen.rs`) | Befehl `amis-loeschen`: löscht alte Daten, zeigt freien Speicher |
 
 `src/db.rs` enthält die gemeinsamen Datenbank-Funktionen, `deploy/` die
@@ -81,7 +81,9 @@ publish `amis/zaehler`, Last Will `amis/status`.
 
 | Adresse | Liefert |
 |---|---|
-| http://depot.local:8001/ | Übersicht mit Links |
+| http://depot.local:8001/ | Webseite: Diagramme Saldo und Tagesbezug/-speisung (00–24 Uhr), Liste der Tage mit Papierkorb, Befehle |
+| http://depot.local:8001/api/verlauf/2026-11-09 | Tagesverlauf in 30-s-Schritten (Daten der Diagramme) |
+| `DELETE` http://depot.local:8001/api/tag/2026-11-09 | einen Tag löschen (heute und gestern nie) |
 | http://depot.local:8001/api/tage | alle Tage mit Anzahl Sekunden und Lücken |
 | http://depot.local:8001/api/tag/2026-11-09.csv | Tagesdatei wie bisher (`Zeit;Bezug;Speisung;…`) |
 | http://depot.local:8001/api/tag/2026-11-09.json | Tageswerte als JSON |

@@ -88,6 +88,39 @@ pub fn insert_rows(con: &mut Connection, rows: &[Row]) -> Result<()> {
     Ok(())
 }
 
+/// Loescht alle Werte mit `start <= ts < end` tageweise (kurze Sperren, der
+/// Logger schreibt dazwischen weiter) und gibt den Platz an das Dateisystem
+/// zurueck. Rueckgabe: Anzahl geloeschter Zeilen.
+pub fn delete_range(con: &Connection, start: i64, end: i64) -> Result<usize> {
+    let mut n = 0;
+    let mut from = start;
+    while from < end {
+        let stop = (from + 86_400).min(end);
+        n += con.execute(
+            "DELETE FROM messwerte WHERE ts >= ? AND ts < ?",
+            [from, stop],
+        )?;
+        // gibt freie Seiten schrittweise zurueck: bis zum Ende durchlaufen
+        let mut st = con.prepare("PRAGMA incremental_vacuum")?;
+        let mut rows = st.query([])?;
+        while rows.next()?.is_some() {}
+        from = stop;
+    }
+    let auto_vacuum: i64 = con.query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
+    if auto_vacuum != 2 {
+        con.execute_batch("VACUUM;")?;
+    }
+    con.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+    Ok(n)
+}
+
+/// Neuester Tag, der nie geloescht werden darf (heute und gestern).
+pub fn first_protected_day(newest_ts: Option<i64>) -> NaiveDate {
+    let today = chrono::Local::now().date_naive();
+    let newest = newest_ts.map_or(today, |hi| day_of(hi).min(today));
+    newest - chrono::Days::new(1)
+}
+
 pub fn day_start(day: NaiveDate) -> i64 {
     day.and_hms_opt(0, 0, 0)
         .unwrap_or_default()

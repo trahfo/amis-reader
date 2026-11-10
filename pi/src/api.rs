@@ -1,10 +1,13 @@
-//! HTTP-API (nur lesend) fuer das Heimnetz.
+//! HTTP-API und Webseite fuer das Heimnetz.
 //!
+//!   /                         Webseite: Diagramme, Tage, Befehle
 //!   /api/tage                 Liste der Tage mit Anzahl Sekunden und Luecken
 //!   /api/tag/JJJJ-MM-TT.csv   Tagesdatei im bisherigen Format (Zeit;Bezug;...)
 //!   /api/tag/JJJJ-MM-TT.json  dieselben Daten als JSON
 //!   /api/aktuell              letzter Messwert
 //!   /api/status               freier RAM, freier Platz SD-Karte, Datenbankgroesse
+//!   /api/verlauf/JJJJ-MM-TT   Tagesverlauf in 30-s-Schritten (Diagramme)
+//!   DELETE /api/tag/JJJJ-MM-TT  einen Tag loeschen (nie heute oder gestern)
 
 use std::{
     collections::HashMap,
@@ -86,6 +89,7 @@ fn all_days(s: &AppState) -> Result<Value> {
         return Ok(json!([]));
     };
     let (first, last) = (db::day_of(lo), db::day_of(hi));
+    let protected = db::first_protected_day(Some(hi));
     let mut cache = lock(&s.cache);
     cache.retain(|d, _| *d >= first);
     let mut out = Vec::new();
@@ -101,6 +105,8 @@ fn all_days(s: &AppState) -> Result<Value> {
             }
         };
         if sum["sekunden"].as_u64().unwrap_or(0) > 0 {
+            let mut sum = sum;
+            sum["loeschbar"] = json!(day < protected);
             out.push(sum);
         }
     }
@@ -124,24 +130,74 @@ fn kilo(x: Option<i64>) -> Option<f64> {
 const GAP_MARK: i64 = 30;
 
 fn gap_line(prev_ts: Option<i64>, ts: i64) -> Option<String> {
-    prev_ts
-        .filter(|p| ts - p > GAP_MARK)
-        .map(|_| format!("{};;;;;;;
-", db::time_text(ts - 1)))
+    prev_ts.filter(|p| ts - p > GAP_MARK).map(|_| {
+        format!(
+            "{};;;;;;;
+",
+            db::time_text(ts - 1)
+        )
+    })
+}
+
+/// Letzter Zaehlerstand des Vortags (hoechstens 1 h vor Mitternacht) =
+/// Basis fuer Tagesbezug/Tagesspeisung.
+type Counters = (Option<i64>, Option<i64>);
+
+fn prev_counters(con: &Connection, day_start: i64) -> Result<Option<Counters>> {
+    Ok(con
+        .query_row(
+            "SELECT bezug_wh, speisung_wh FROM messwerte WHERE ts < ? AND ts >= ? ORDER BY ts DESC LIMIT 1",
+            [day_start, day_start - 3600],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+}
+
+/// Schrittweite der Diagrammdaten in Sekunden
+const STEP: i64 = 30;
+
+fn round3(x: f64) -> f64 {
+    (x * 1000.0).round() / 1000.0
+}
+
+/// Tagesverlauf fuer die Diagramme: je 30 s ein Punkt
+/// `[Sekunde des Tages, Saldo kW (Mittel), Tagesbezug kWh, Tagesspeisung kWh]`.
+#[allow(clippy::cast_precision_loss)]
+fn verlauf(con: &Connection, day: NaiveDate) -> Result<Value> {
+    let a = db::day_start(day);
+    let base = match prev_counters(con, a)? {
+        Some(c) => c,
+        // kein Wert kurz vor Mitternacht: ab dem ersten Wert des Tages zaehlen
+        None => con.query_row(
+            "SELECT min(bezug_wh), min(speisung_wh) FROM messwerte WHERE ts >= ? AND ts < ?",
+            [a, a + 86_400],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?,
+    };
+    let mut st = con.prepare_cached(
+        "SELECT (ts - ?1) / ?3, avg(saldo_w), max(bezug_wh), max(speisung_wh)          FROM messwerte WHERE ts >= ?1 AND ts < ?2 GROUP BY 1 ORDER BY 1",
+    )?;
+    let diff =
+        |now: Option<i64>, b: Option<i64>| now.zip(b).map(|(n, b)| round3((n - b) as f64 / 1000.0));
+    let pts = st
+        .query_map([a, a + 86_400, STEP], |r| {
+            let (slot, saldo, bezug, speisung): (i64, Option<f64>, Option<i64>, Option<i64>) =
+                (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
+            Ok(json!([
+                slot * STEP,
+                saldo.map(|w| round3(w / 1000.0)),
+                diff(bezug, base.0),
+                diff(speisung, base.1),
+            ]))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(json!({ "tag": day.to_string(), "schritt": STEP, "punkte": pts }))
 }
 
 /// Format wie die bisherigen Dateien in C:\so\strom (Werte in kWh / kW).
 fn day_csv(con: &Connection, day: NaiveDate) -> Result<String> {
     let rows = day_rows(con, day)?;
-    let a = db::day_start(day);
-    // letzter Zaehlerstand des Vortags = Basis fuer Tagesbezug/Tagesspeisung
-    let prev: Option<(Option<i64>, Option<i64>)> = con
-        .query_row(
-            "SELECT bezug_wh, speisung_wh FROM messwerte WHERE ts < ? AND ts >= ? ORDER BY ts DESC LIMIT 1",
-            [a, a - 3600],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
+    let prev = prev_counters(con, db::day_start(day))?;
     let mut out = String::from(
         "Zeit;Bezug;Speisung;Verbrauch;Einspeisung;Saldo;Tagesbezug;Tagesspeisung\r\n",
     );
@@ -253,22 +309,12 @@ where
     }
 }
 
-async fn index(State(s): State<Shared>) -> Response {
-    blocking(s, |s| {
-        let hi = min_max(&lock(&s.con))?.map(|(_, hi)| db::day_of(hi).to_string());
-        let heute = hi.unwrap_or_else(|| chrono::Local::now().date_naive().to_string());
-        let html = format!(
-            "<!doctype html><meta charset=\"utf-8\"><title>AMIS-Daten</title>\
-             <h1>AMIS-Daten auf dem Pi</h1><ul>\
-             <li><a href=\"/api/tage\">/api/tage</a> - alle Tage mit Anzahl Sekunden und L&uuml;cken</li>\
-             <li>/api/tag/JJJJ-MM-TT.csv - Tagesdatei (z. B. <a href=\"/api/tag/{heute}.csv\">heute</a>)</li>\
-             <li>/api/tag/JJJJ-MM-TT.json - Tageswerte als JSON</li>\
-             <li><a href=\"/api/aktuell\">/api/aktuell</a> - letzter Messwert</li>\
-             <li><a href=\"/api/status\">/api/status</a> - freier Speicher</li></ul>"
-        );
-        Ok(([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response())
-    })
-    .await
+async fn index() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        include_str!("web/index.html"),
+    )
+        .into_response()
 }
 
 async fn tage(State(s): State<Shared>) -> Response {
@@ -316,6 +362,50 @@ async fn tag(State(s): State<Shared>, Path(file): Path<String>) -> Response {
     .await
 }
 
+async fn verlauf_h(State(s): State<Shared>, Path(day): Path<String>) -> Response {
+    let Ok(day) = day.parse::<NaiveDate>() else {
+        return json_resp(
+            StatusCode::BAD_REQUEST,
+            &json!({ "fehler": "Adresse wie /api/verlauf/2026-11-09" }),
+        );
+    };
+    blocking(s, move |s| {
+        Ok(json_resp(StatusCode::OK, &verlauf(&lock(&s.con), day)?))
+    })
+    .await
+}
+
+/// Einen ganzen Tag loeschen; heute und gestern nie.
+async fn tag_loeschen(State(s): State<Shared>, Path(day): Path<String>) -> Response {
+    let Ok(day) = day.parse::<NaiveDate>() else {
+        return json_resp(
+            StatusCode::BAD_REQUEST,
+            &json!({ "fehler": "Adresse wie DELETE /api/tag/2026-11-09" }),
+        );
+    };
+    blocking(s, move |s| {
+        let hi = min_max(&lock(&s.con))?.map(|(_, hi)| hi);
+        let protected = db::first_protected_day(hi);
+        if day >= protected {
+            return Ok(json_resp(
+                StatusCode::CONFLICT,
+                &json!({ "fehler": format!("Heute und gestern werden nie geloescht (erst ab {protected} gesperrt)") }),
+            ));
+        }
+        let con = db::connect(&s.path, Duration::from_secs(30))?;
+        let a = db::day_start(day);
+        let n = db::delete_range(&con, a, a + 86_400)?;
+        drop(con);
+        lock(&s.cache).remove(&day);
+        println!("Tag {day} geloescht ({n} Zeilen)");
+        let mut st = status(s)?;
+        st["geloescht"] = json!(day.to_string());
+        st["zeilen"] = json!(n);
+        Ok(json_resp(StatusCode::OK, &st))
+    })
+    .await
+}
+
 async fn not_found() -> Response {
     json_resp(
         StatusCode::NOT_FOUND,
@@ -337,7 +427,8 @@ pub async fn run() -> Result<()> {
         .route("/api/tage", get(tage))
         .route("/api/aktuell", get(aktuell))
         .route("/api/status", get(status_h))
-        .route("/api/tag/{file}", get(tag))
+        .route("/api/tag/{file}", get(tag).delete(tag_loeschen))
+        .route("/api/verlauf/{day}", get(verlauf_h))
         .fallback(not_found)
         .with_state(state);
     let port: u16 = std::env::var("API_PORT")
@@ -364,14 +455,56 @@ mod tests {
     }
 
     #[test]
+    fn verlauf_und_loeschen() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("amis-test-{}.db", std::process::id()));
+        let path = path.to_string_lossy().into_owned();
+        let mut con = db::connect(&path, Duration::from_secs(1))?;
+        let day: NaiveDate = "2026-11-08".parse()?;
+        let a = db::day_start(day);
+        // Vortag 23:59:59, dann 00:00:00..00:00:59 und nach einer Luecke 01:00:00
+        let row = |ts: i64, bezug: i64, saldo: i64| {
+            let mut r: db::Row = [None; 10];
+            r[0] = Some(ts);
+            r[1] = Some(bezug);
+            r[2] = Some(500);
+            r[9] = Some(saldo);
+            r
+        };
+        let mut rows = vec![row(a - 1, 10_000, 0)];
+        rows.extend((0..60).map(|i| row(a + i, 10_000 + i, 1000 + i)));
+        rows.push(row(a + 3600, 12_000, -400));
+        db::insert_rows(&mut con, &rows)?;
+
+        let v = verlauf(&con, day)?;
+        let p = v["punkte"].as_array().cloned().unwrap_or_default();
+        assert_eq!(p.len(), 3);
+        // 00:00:00-00:00:29: Saldo im Mittel 1014.5 W, Tagesbezug 29 Wh
+        assert_eq!(p[0], json!([0, 1.015, 0.029, 0.0]));
+        assert_eq!(p[1], json!([30, 1.045, 0.059, 0.0]));
+        assert_eq!(p[2], json!([3600, -0.4, 2.0, 0.0]));
+
+        // nur der Tag selbst wird geloescht, nicht der Vortag
+        assert_eq!(db::delete_range(&con, a, a + 86_400)?, 61);
+        let left: i64 = con.query_row("SELECT count(*) FROM messwerte", [], |r| r.get(0))?;
+        assert_eq!(left, 1);
+        drop(con);
+        for ext in ["", "-wal", "-shm"] {
+            std::fs::remove_file(format!("{path}{ext}")).ok();
+        }
+        Ok(())
+    }
+
+    #[test]
     fn gap_marker() {
         let t = 8 * 3600 + 20 * 60 + 39; // 08:20:39
         assert_eq!(gap_line(None, t), None);
         assert_eq!(gap_line(Some(t - 30), t), None);
         assert_eq!(
             gap_line(Some(t - 985), t).as_deref(),
-            Some("08:20:38;;;;;;;
-")
+            Some(
+                "08:20:38;;;;;;;
+"
+            )
         );
     }
 }

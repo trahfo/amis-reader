@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AMIS-Daten</title>
+<style>
+  :root { --bg: #e4e6e9; --card: #fff; --text: #1f2328; --muted: #5f6670; --line: #d0d4d9;
+          --saldo: #1f3fd6; --bezug: #e0201b; --speisung: #7a7a00; --accent: #1f3fd6; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
+         font: 15px/1.4 system-ui, "Segoe UI", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; display: grid; gap: 16px; }
+  h1 { margin: 0; font-size: 22px; }
+  h2 { margin: 0 0 8px; font-size: 17px; }
+  .card { background: var(--card); border-radius: 8px; padding: 14px 16px;
+          box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .muted { color: var(--muted); }
+  #status { font-size: 14px; }
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; height: 300px; }
+  .chart .tip { position: absolute; pointer-events: none; background: rgba(255,255,255,.95);
+                border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px;
+                font-size: 13px; white-space: nowrap; display: none; }
+  .legend { display: flex; gap: 18px; justify-content: center; font-size: 13px; margin-top: 4px; }
+  .legend i { display: inline-block; width: 22px; height: 3px; vertical-align: middle; margin-right: 6px; }
+  .axis text { fill: var(--muted); font-size: 12px; }
+  .grid line { stroke: var(--line); stroke-width: 1; }
+  .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .toolbar .grow { flex: 1; }
+  button.trash { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line);
+                 background: #fff; border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; }
+  button.trash:disabled { opacity: .4; cursor: default; }
+  button.trash:not(:disabled):hover { border-color: #c62828; color: #c62828; }
+  .scroll { max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { padding: 5px 10px; text-align: left; border-bottom: 1px solid #eef0f2; }
+  th { position: sticky; top: 0; background: #f5f6f7; font-weight: 600; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.day { cursor: pointer; }
+  tr.day:hover td { background: #f3f5fb; }
+  tr.day.shown td { background: #e3e9fb; }
+  code { background: #f1f2f4; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .cmds td:first-child { white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+  <div class="card">
+    <h1>AMIS-Daten auf dem Pi</h1>
+    <div id="status" class="muted">lade …</div>
+  </div>
+
+  <div class="card">
+    <h2 id="t-saldo">Saldo</h2>
+    <div class="chart" id="c-saldo"></div>
+    <div class="legend"><span><i style="background:var(--saldo)"></i>Saldo (kW)</span></div>
+  </div>
+
+  <div class="card">
+    <h2 id="t-tag">Tagesbezug und Tagesspeisung</h2>
+    <div class="chart" id="c-tag"></div>
+    <div class="legend">
+      <span><i style="background:var(--bezug)"></i>Tagesbezug (kWh)</span>
+      <span><i style="background:var(--speisung)"></i>Tagesspeisung (kWh)</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="toolbar">
+      <h2 style="margin:0">Gespeicherte Tage</h2>
+      <span class="grow muted" id="sel-info"></span>
+      <button class="trash" id="trash" disabled title="Ausgewählte Tage löschen">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>
+        Löschen
+      </button>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr>
+          <th style="width:32px"><input type="checkbox" id="all" title="alle auswählen"></th>
+          <th>Tag</th><th class="num">Sekunden</th><th class="num">Lücken</th>
+          <th>erster</th><th>letzter</th><th>Datei</th>
+        </tr></thead>
+        <tbody id="days"></tbody>
+      </table>
+    </div>
+    <div class="muted" style="font-size:13px;margin-top:6px">
+      Klick auf einen Tag zeigt seine Diagramme. Heute und gestern können nicht gelöscht werden.
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Befehle</h2>
+    <table class="cmds">
+      <tr><td><a href="/api/tage">/api/tage</a></td><td>alle Tage mit Anzahl Sekunden und Lücken (JSON)</td></tr>
+      <tr><td><code>/api/tag/JJJJ-MM-TT.csv</code></td><td>Tagesdatei wie bisher (<code>Zeit;Bezug;Speisung;…</code>)</td></tr>
+      <tr><td><code>/api/tag/JJJJ-MM-TT.json</code></td><td>alle Sekundenwerte eines Tages als JSON</td></tr>
+      <tr><td><code>/api/verlauf/JJJJ-MM-TT</code></td><td>Tagesverlauf in 30-s-Schritten (für die Diagramme)</td></tr>
+      <tr><td><a href="/api/aktuell">/api/aktuell</a></td><td>letzter Messwert</td></tr>
+      <tr><td><a href="/api/status">/api/status</a></td><td>freier RAM, freier Platz SD-Karte, Datenbankgröße</td></tr>
+      <tr><td><code>DELETE /api/tag/JJJJ-MM-TT</code></td><td>einen Tag löschen (wie der Papierkorb oben)</td></tr>
+    </table>
+    <p class="muted" style="margin:10px 0 4px">Am PC (PowerShell):</p>
+    <table class="cmds">
+      <tr><td><code>curl.exe -o C:\so\strom\<span class="d">2026-11-10</span>.csv http://depot.local:8001/api/tag/<span class="d">2026-11-10</span>.csv</code></td><td>Tagesdatei speichern</td></tr>
+      <tr><td><code>wsl ssh -t pi@10.0.0.59 amis-loeschen 2026-01-01</code></td><td>alles vor einem Datum löschen, zeigt freien Speicher</td></tr>
+      <tr><td><code>wsl ssh pi@10.0.0.59 amis-neustart</code></td><td>AMIS-Reader neu starten</td></tr>
+      <tr><td><code>wsl ssh pi@10.0.0.59 journalctl -u amis-logger --since today -o short-iso --no-pager</code></td><td>Protokoll des Loggers</td></tr>
+    </table>
+  </div>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const fmt = (v, d) => v.toLocaleString("de-AT", { minimumFractionDigits: d, maximumFractionDigits: d });
+const hhmm = (s) => String(Math.floor(s / 3600)).padStart(2, "0") + ":" + String(Math.floor(s % 3600 / 60)).padStart(2, "0");
+const NS = "http://www.w3.org/2000/svg";
+const GAP = 90; // Sekunden ohne Wert: Linie unterbrechen
+
+let days = [];          // aus /api/tage
+let shown = null;       // angezeigter Tag
+let selected = new Set();
+
+function el(name, attrs, parent) {
+  const e = document.createElementNS(NS, name);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+/** "schoene" Achsenteilung fuer den Bereich lo..hi */
+function niceTicks(lo, hi) {
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const raw = (hi - lo) / 5;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw);
+  const a = Math.floor(lo / step) * step, b = Math.ceil(hi / step) * step;
+  const ticks = [];
+  for (let v = a; v <= b + step / 2; v += step) ticks.push(Math.round(v / step) * step);
+  const dec = Math.max(0, -Math.floor(Math.log10(step) + 1e-9) + (step / mag === 2.5 ? 1 : 0));
+  return { ticks, lo: a, hi: b, dec };
+}
+
+/** Liniendiagramm 00:00-24:00; series: [{name, color, unit, pts: [[sek, wert], ...]}] */
+function chart(box, series) {
+  box.innerHTML = "";
+  const W = Math.max(box.clientWidth, 300), H = 300, L = 58, R = 12, T = 10, B = 26;
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}` }, box);
+  const tip = document.createElement("div"); tip.className = "tip"; box.appendChild(tip);
+  const all = series.flatMap((s) => s.pts.map((p) => p[1]));
+  if (!all.length) {
+    el("text", { x: W / 2, y: H / 2, "text-anchor": "middle", fill: "#5f6670" }, svg).textContent = "keine Daten";
+    return;
+  }
+  const y = niceTicks(Math.min(0, ...all), Math.max(0, ...all));
+  const X = (s) => L + (s / 86400) * (W - L - R);
+  const Y = (v) => T + (1 - (v - y.lo) / (y.hi - y.lo)) * (H - T - B);
+
+  const grid = el("g", { class: "grid" }, svg), axis = el("g", { class: "axis" }, svg);
+  for (const v of y.ticks) {
+    el("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v) }, grid);
+    el("text", { x: L - 6, y: Y(v) + 4, "text-anchor": "end" }, axis).textContent = fmt(v, y.dec);
+  }
+  for (let h = 0; h <= 24; h += 3) {
+    el("line", { x1: X(h * 3600), x2: X(h * 3600), y1: T, y2: H - B }, grid);
+    el("text", { x: X(h * 3600), y: H - 8, "text-anchor": "middle" }, axis)
+      .textContent = String(h).padStart(2, "0") + ":00";
+  }
+  if (y.lo < 0) el("line", { x1: L, x2: W - R, y1: Y(0), y2: Y(0), stroke: "#8a9099" }, svg);
+
+  for (const s of series) {
+    let d = "", prev = null;
+    for (const [t, v] of s.pts) {
+      d += (prev === null || t - prev > GAP ? "M" : "L") + X(t).toFixed(1) + "," + Y(v).toFixed(1);
+      prev = t;
+    }
+    el("path", { d, fill: "none", stroke: s.color, "stroke-width": 1.6, "stroke-linejoin": "round" }, svg);
+  }
+
+  // Wert unter dem Mauszeiger
+  const cursor = el("line", { y1: T, y2: H - B, stroke: "#8a9099", "stroke-dasharray": "3 3", visibility: "hidden" }, svg);
+  const near = (pts, t) => {
+    let lo = 0, hi = pts.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (pts[m][0] < t) lo = m + 1; else hi = m; }
+    const c = [pts[lo], pts[lo - 1]].filter(Boolean).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
+    return c && Math.abs(c[0] - t) <= GAP ? c : null;
+  };
+  svg.addEventListener("mousemove", (ev) => {
+    const r = svg.getBoundingClientRect();
+    const px = (ev.clientX - r.left) * (W / r.width);
+    const t = ((px - L) / (W - L - R)) * 86400;
+    if (t < 0 || t > 86400) { tip.style.display = "none"; cursor.setAttribute("visibility", "hidden"); return; }
+    const lines = series.map((s) => { const p = near(s.pts, t); return p ? `${s.name}: <b>${fmt(p[1], 3)}</b> ${s.unit}` : null; })
+      .filter(Boolean);
+    cursor.setAttribute("x1", X(t)); cursor.setAttribute("x2", X(t)); cursor.setAttribute("visibility", "visible");
+    tip.innerHTML = `${hhmm(t)}<br>` + (lines.length ? lines.join("<br>") : "keine Daten");
+    tip.style.display = "block";
+    const left = ev.clientX - box.getBoundingClientRect().left;
+    tip.style.left = (left > box.clientWidth - 200 ? left - tip.offsetWidth - 12 : left + 12) + "px";
+    tip.style.top = "12px";
+  });
+  svg.addEventListener("mouseleave", () => { tip.style.display = "none"; cursor.setAttribute("visibility", "hidden"); });
+}
+
+let verlauf = null;
+async function showDay(day) {
+  shown = day;
+  const r = await fetch(`/api/verlauf/${day}`);
+  verlauf = r.ok ? await r.json() : { punkte: [] };
+  drawCharts();
+  document.querySelectorAll("tr.day").forEach((tr) => tr.classList.toggle("shown", tr.dataset.day === day));
+  document.querySelectorAll(".d").forEach((e) => (e.textContent = day));
+}
+
+function drawCharts() {
+  if (!verlauf) return;
+  const p = verlauf.punkte; // [sek, saldo_kw, tagesbezug_kwh, tagesspeisung_kwh]
+  $("t-saldo").textContent = `Saldo ${shown}`;
+  $("t-tag").textContent = `Tagesbezug und Tagesspeisung ${shown}`;
+  chart($("c-saldo"), [{ name: "Saldo", unit: "kW", color: "var(--saldo)",
+    pts: p.filter((x) => x[1] !== null).map((x) => [x[0], x[1]]) }]);
+  chart($("c-tag"), [
+    { name: "Tagesbezug", unit: "kWh", color: "var(--bezug)", pts: p.filter((x) => x[2] !== null).map((x) => [x[0], x[2]]) },
+    { name: "Tagesspeisung", unit: "kWh", color: "var(--speisung)", pts: p.filter((x) => x[3] !== null).map((x) => [x[0], x[3]]) },
+  ]);
+}
+
+async function loadDays() {
+  const oldNewest = days.length ? days[days.length - 1].tag : null;
+  days = await (await fetch("/api/tage")).json();
+  const newest = days.length ? days[days.length - 1].tag : null;
+  // nach Mitternacht automatisch zum neuen Tag wechseln
+  if (shown && shown === oldNewest && newest !== oldNewest) shown = null;
+  const known = new Set(days.map((d) => d.tag));
+  selected = new Set([...selected].filter((d) => known.has(d)));
+  const tb = $("days");
+  tb.innerHTML = "";
+  for (const d of [...days].reverse()) {
+    const tr = document.createElement("tr");
+    tr.className = "day"; tr.dataset.day = d.tag;
+    tr.innerHTML = `<td><input type="checkbox" ${d.loeschbar ? "" : "disabled title=\"wird nie gelöscht\""}></td>
+      <td>${d.tag}</td><td class="num">${d.sekunden.toLocaleString("de-AT")}</td>
+      <td class="num">${d.luecken.toLocaleString("de-AT")}</td><td>${d.erster ?? ""}</td><td>${d.letzter ?? ""}</td>
+      <td><a href="/api/tag/${d.tag}.csv">CSV</a></td>`;
+    const cb = tr.querySelector("input");
+    cb.checked = selected.has(d.tag);
+    cb.addEventListener("click", (ev) => { ev.stopPropagation(); cb.checked ? selected.add(d.tag) : selected.delete(d.tag); updateSel(); });
+    tr.querySelector("a").addEventListener("click", (ev) => ev.stopPropagation());
+    tr.addEventListener("click", () => showDay(d.tag));
+    tb.appendChild(tr);
+  }
+  updateSel();
+  if (!shown || !known.has(shown)) { if (days.length) await showDay(days[days.length - 1].tag); }
+  else document.querySelectorAll("tr.day").forEach((tr) => tr.classList.toggle("shown", tr.dataset.day === shown));
+}
+
+function updateSel() {
+  const n = selected.size;
+  $("trash").disabled = n === 0;
+  $("sel-info").textContent = n ? `${n} ausgewählt` : "";
+  const deletable = days.filter((d) => d.loeschbar).length;
+  $("all").checked = n > 0 && n === deletable;
+}
+
+$("all").addEventListener("change", (ev) => {
+  selected = ev.target.checked ? new Set(days.filter((d) => d.loeschbar).map((d) => d.tag)) : new Set();
+  document.querySelectorAll("tr.day").forEach((tr) => { const cb = tr.querySelector("input"); cb.checked = selected.has(tr.dataset.day); });
+  updateSel();
+});
+
+$("trash").addEventListener("click", async () => {
+  const list = [...selected].sort();
+  if (!list.length) return;
+  if (!confirm(`${list.length === 1 ? "Diesen Tag" : list.length + " Tage"} endgültig löschen?\n\n${list.join("\n")}\n\nDas kann nicht rückgängig gemacht werden.`)) return;
+  $("trash").disabled = true;
+  const errors = [];
+  for (const day of list) {
+    $("sel-info").textContent = `lösche ${day} …`;
+    const r = await fetch(`/api/tag/${day}`, { method: "DELETE" });
+    if (!r.ok) errors.push(`${day}: ${(await r.json().catch(() => ({}))).fehler ?? r.status}`);
+  }
+  selected.clear();
+  await loadDays();
+  const st = await loadStatus();
+  alert((errors.length ? "Fehler:\n" + errors.join("\n") + "\n\n" : `Gelöscht: ${list.length - errors.length} Tag(e).\n\n`) +
+        (st ? `SD-Karte frei: ${st.lesbar.sd_frei}\nRAM frei: ${st.lesbar.ram_frei}\nDatenbank: ${st.lesbar.datenbank}` : ""));
+});
+
+async function loadStatus() {
+  try {
+    const s = await (await fetch("/api/status")).json();
+    $("status").textContent = `Letzter Messwert: ${s.letzter_messwert ?? "–"} · SD-Karte frei: ${s.lesbar.sd_frei} von ${s.lesbar.sd_gesamt}`
+      + ` · RAM frei: ${s.lesbar.ram_frei} · Datenbank: ${s.lesbar.datenbank}`;
+    return s;
+  } catch { $("status").textContent = "Status nicht abrufbar"; return null; }
+}
+
+let resizeTimer;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(drawCharts, 150); });
+
+// laufenden Tag jede Minute nachladen
+setInterval(async () => {
+  await loadStatus();
+  if (days.length && shown === days[days.length - 1].tag) await showDay(shown);
+}, 60000);
+setInterval(loadDays, 120000);
+
+loadStatus();
+loadDays();
+</script>
+</body>
+</html>

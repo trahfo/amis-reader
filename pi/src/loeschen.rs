@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::Result;
-use chrono::{Days, Local, NaiveDate};
+use chrono::{Days, NaiveDate};
 use rusqlite::Connection;
 
 use crate::db;
@@ -55,9 +55,7 @@ pub fn run(datum: Option<&str>, ja: bool) -> Result<i32> {
         println!("Ungueltiges Datum: {datum} (Beispiel: 2026-01-01)");
         return Ok(2);
     };
-    let today = Local::now().date_naive();
-    let newest = range.map_or(today, |(_, hi)| db::day_of(hi).min(today));
-    let limit = newest - Days::new(1);
+    let limit = db::first_protected_day(range.map(|(_, hi)| hi));
     if cutoff > limit {
         println!(
             "Abgebrochen: Heute und gestern werden nie geloescht. Spaetestes erlaubtes Datum: {limit}"
@@ -99,23 +97,7 @@ pub fn run(datum: Option<&str>, ja: bool) -> Result<i32> {
     }
 
     let before = db::system_status(&path)?.datenbank;
-    // tageweise loeschen: kurze Sperren, der Logger schreibt dazwischen weiter
-    let mut start = db::day_start(first);
-    while start < end {
-        let stop = (start + 86_400).min(end);
-        con.execute("DELETE FROM messwerte WHERE ts < ?", [stop])?;
-        // gibt freie Seiten schrittweise zurueck: bis zum Ende durchlaufen
-        let mut st = con.prepare("PRAGMA incremental_vacuum")?;
-        let mut rows = st.query([])?;
-        while rows.next()?.is_some() {}
-        start = stop;
-    }
-    let auto_vacuum: i64 = con.query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
-    if auto_vacuum != 2 {
-        println!("Gebe Platz frei (VACUUM) ...");
-        con.execute_batch("VACUUM;")?;
-    }
-    con.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+    db::delete_range(&con, lo, end)?;
     drop(con);
 
     let after = db::system_status(&path)?.datenbank;
