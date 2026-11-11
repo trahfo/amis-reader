@@ -1,0 +1,6 @@
+[Unit]
+Description=Protokoll des Vormonats loeschen
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /opt/amis/deploy/protokoll-monat.sh

@@ -1,0 +1,10 @@
+[Unit]
+Description=Netzwache: WLAN neu verbinden bzw. Pi neu starten, wenn der Router nicht erreichbar ist
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /opt/amis/deploy/netzwache.sh
+# Ausgaben des Skripts als Warnung protokollieren, die minuetlichen
+# "Starting/Finished"-Zeilen von systemd (Stufe info) aber weglassen
+SyslogLevel=warning
+LogLevelMax=warning

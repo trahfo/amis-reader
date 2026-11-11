@@ -106,6 +106,24 @@ Löscht alles **vor** dem 1.1.2026 (fragt vorher nach) und zeigt danach den
 freien Speicher. Heute und gestern werden nie gelöscht. Ohne Datum zeigt
 `amis-loeschen` nur den Speicherstand.
 
+## Protokoll und Netzwache
+
+- **Protokoll:** bleibt auf der SD-Karte (übersteht Neustarts; Raspberry Pi OS
+  hält es sonst nur im RAM). Am 1. jedes Monats um 00:00 löscht
+  `amis-protokoll.timer` das Protokoll des Vormonats; Obergrenze 200 MB.
+- **Netzwache** (`amis-netzwache.timer`, jede Minute): Ist der Router 5 bzw.
+  10 Minuten nicht erreichbar, wird das WLAN neu verbunden; nach 15 Minuten
+  startet der Pi neu (nur wenn er schon 30 Minuten läuft). Gegen ein
+  eingefrorenes System hilft zusätzlich der eingebaute Watchdog (1 min).
+
+Protokoll ansehen (z. B. seit dem letzten Neustart bzw. vom vorigen Start):
+
+```bash
+ssh pi@10.0.0.59 journalctl -b -o short-iso --no-pager -p warning
+ssh pi@10.0.0.59 journalctl -b -1 -o short-iso --no-pager -n 100
+ssh pi@10.0.0.59 journalctl -u amis-netzwache -o short-iso --no-pager
+```
+
 ## Kontrolle
 
 ```bash

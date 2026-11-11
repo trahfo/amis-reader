@@ -32,7 +32,24 @@ printf '#!/bin/sh\nexec /opt/amis/amis loeschen "$@"\n' > /usr/local/bin/amis-lo
 printf '#!/bin/sh\nexec /opt/amis/amis neustart "$@"\n' > /usr/local/bin/amis-neustart
 chmod 755 /usr/local/bin/amis-loeschen /usr/local/bin/amis-neustart
 install -d -o pi -g pi /home/pi/amis
+
+# Protokoll dauerhaft auf der SD-Karte, Vormonat wird am 1. geloescht
+journald=""
+install -d /etc/systemd/journald.conf.d
+if ! cmp -s /opt/amis/deploy/90-amis-journald.conf /etc/systemd/journald.conf.d/90-amis.conf; then
+  install -m 644 /opt/amis/deploy/90-amis-journald.conf /etc/systemd/journald.conf.d/90-amis.conf
+  journald=restart
+fi
+for u in amis-protokoll.service amis-protokoll.timer amis-netzwache.service amis-netzwache.timer; do
+  install -m 644 "/opt/amis/deploy/$u" /etc/systemd/system/
+done
+
 systemctl daemon-reload
+if [ -n "$journald" ]; then
+  systemctl restart systemd-journald
+  journalctl --flush
+fi
+systemctl enable --now amis-protokoll.timer amis-netzwache.timer
 systemctl enable mosquitto amis-logger amis-api
 if ! systemctl is-active -q mosquitto; then
   systemctl start mosquitto
