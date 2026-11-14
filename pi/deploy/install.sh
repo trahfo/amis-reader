@@ -40,6 +40,13 @@ if ! cmp -s /opt/amis/deploy/90-amis-journald.conf /etc/systemd/journald.conf.d/
   install -m 644 /opt/amis/deploy/90-amis-journald.conf /etc/systemd/journald.conf.d/90-amis.conf
   journald=restart
 fi
+# WLAN-Stromsparmodus aus (dauerhaft per NetworkManager, sofort per iw -
+# ohne NetworkManager neu zu starten, das wuerde das WLAN kurz trennen)
+if [ -d /etc/NetworkManager/conf.d ]; then
+  install -m 644 /opt/amis/deploy/90-amis-wifi-powersave.conf /etc/NetworkManager/conf.d/90-amis-wifi-powersave.conf
+fi
+iw dev wlan0 set power_save off 2>/dev/null || true
+
 for u in amis-protokoll.service amis-protokoll.timer amis-netzwache.service amis-netzwache.timer; do
   install -m 644 "/opt/amis/deploy/$u" /etc/systemd/system/
 done
