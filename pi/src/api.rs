@@ -161,7 +161,10 @@ fn round3(x: f64) -> f64 {
 }
 
 /// Tagesverlauf fuer die Diagramme: je 30 s ein Punkt
-/// `[Sekunde des Tages, Saldo kW (Mittel), Tagesbezug kWh, Tagesspeisung kWh]`.
+/// `[Sekunde des Tages, Saldo kW (Mittel), Tagesbezug kWh, Tagesspeisung kWh,
+/// Saldo kW (kleinster Sekundenwert), Saldo kW (groesster Sekundenwert)]` -
+/// min/max zeigen kurze Spitzen (z. B. Anlauf der Kuehltruhe), die im Mittel
+/// verschwinden.
 #[allow(clippy::cast_precision_loss)]
 fn verlauf(con: &Connection, day: NaiveDate) -> Result<Value> {
     let a = db::day_start(day);
@@ -175,7 +178,7 @@ fn verlauf(con: &Connection, day: NaiveDate) -> Result<Value> {
         )?,
     };
     let mut st = con.prepare_cached(
-        "SELECT (ts - ?1) / ?3, avg(saldo_w), max(bezug_wh), max(speisung_wh)          FROM messwerte WHERE ts >= ?1 AND ts < ?2 GROUP BY 1 ORDER BY 1",
+        "SELECT (ts - ?1) / ?3, avg(saldo_w), max(bezug_wh), max(speisung_wh),          min(saldo_w), max(saldo_w) FROM messwerte WHERE ts >= ?1 AND ts < ?2 GROUP BY 1 ORDER BY 1",
     )?;
     let diff =
         |now: Option<i64>, b: Option<i64>| now.zip(b).map(|(n, b)| round3((n - b) as f64 / 1000.0));
@@ -183,11 +186,15 @@ fn verlauf(con: &Connection, day: NaiveDate) -> Result<Value> {
         .query_map([a, a + 86_400, STEP], |r| {
             let (slot, saldo, bezug, speisung): (i64, Option<f64>, Option<i64>, Option<i64>) =
                 (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
+            let (lo, hi): (Option<i64>, Option<i64>) = (r.get(4)?, r.get(5)?);
+            let kw = |w: Option<i64>| w.map(|w| round3(w as f64 / 1000.0));
             Ok(json!([
                 slot * STEP,
                 saldo.map(|w| round3(w / 1000.0)),
                 diff(bezug, base.0),
                 diff(speisung, base.1),
+                kw(lo),
+                kw(hi),
             ]))
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -479,9 +486,10 @@ mod tests {
         let p = v["punkte"].as_array().cloned().unwrap_or_default();
         assert_eq!(p.len(), 3);
         // 00:00:00-00:00:29: Saldo im Mittel 1014.5 W, Tagesbezug 29 Wh
-        assert_eq!(p[0], json!([0, 1.015, 0.029, 0.0]));
-        assert_eq!(p[1], json!([30, 1.045, 0.059, 0.0]));
-        assert_eq!(p[2], json!([3600, -0.4, 2.0, 0.0]));
+        // dazu kleinster und groesster Sekundenwert des Saldos (Spitzen)
+        assert_eq!(p[0], json!([0, 1.015, 0.029, 0.0, 1.0, 1.029]));
+        assert_eq!(p[1], json!([30, 1.045, 0.059, 0.0, 1.03, 1.059]));
+        assert_eq!(p[2], json!([3600, -0.4, 2.0, 0.0, -0.4, -0.4]));
 
         // nur der Tag selbst wird geloescht, nicht der Vortag
         assert_eq!(db::delete_range(&con, a, a + 86_400)?, 61);
