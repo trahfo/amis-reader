@@ -106,6 +106,20 @@ Löscht alles **vor** dem 1.1.2026 (fragt vorher nach) und zeigt danach den
 freien Speicher. Heute und gestern werden nie gelöscht. Ohne Datum zeigt
 `amis-loeschen` nur den Speicherstand.
 
+## PV-Werte im Diagramm (SolaX-Cloud)
+
+`amis api` holt zusätzlich die Leistung des Wechselrichters aus der SolaX-Cloud
+(`src/pv.rs`) und zeigt sie nur in den Diagrammen, ohne eigene API-Adresse:
+PV (`acpower`), PV Ost (`powerdc1`), PV West (`powerdc2`) im Saldo-Diagramm,
+PV-Ertrag heute (`yieldtoday`) im Diagramm Tagesbezug/-speisung.
+
+- abgefragt wird nur zwischen Sonnenauf- und -untergang (täglich von
+  api.sunrise-sunset.org, Standort 4522 Sierning; `PV_LAT`/`PV_LON`)
+- Takt: `uploadTime` + 5 min + 10 s, also alle 5 min kurz nach dem neuen Wert
+- gemerkt wird nur der laufende Tag (`/home/pi/amis/pv-heute.json`)
+- Zugang nur auf dem Pi in `/etc/amis-pv.env` (root, 600):
+  `SOLAX_TOKEN=…` und `SOLAX_SN=…`; fehlt die Datei, gibt es keine PV-Linie
+
 ## Protokoll und Netzwache
 
 - **Protokoll:** bleibt auf der SD-Karte (übersteht Neustarts; Raspberry Pi OS
