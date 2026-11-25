@@ -6,7 +6,7 @@
 <title>AMIS-Daten</title>
 <style>
   :root { --bg: #e4e6e9; --card: #fff; --text: #1f2328; --muted: #5f6670; --line: #d0d4d9;
-          --saldo: #1f3fd6; --bezug: #e0201b; --speisung: #7a7a00; --spitzen: #1b6b2a; --pv: #0b4f1a; --pv-ost: #d62020; --pv-west: #2a9fe0; --ertrag: #1f3fd6; --accent: #1f3fd6; }
+          --saldo: #1f3fd6; --bezug: #e0201b; --speisung: #7a7a00; --spitzen: #1f3fd6; --pv: #0b4f1a; --pv-ost: #d62020; --pv-west: #2a9fe0; --ertrag: #1f3fd6; --accent: #1f3fd6; }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
          font: 15px/1.4 system-ui, "Segoe UI", sans-serif; }
@@ -56,7 +56,7 @@
     <div class="chart" id="c-saldo"></div>
     <div class="legend">
       <span><i style="background:var(--saldo)"></i>Saldo (kW, Mittel je 30 s)</span>
-      <span><i style="background:var(--spitzen);height:10px"></i>kleinster bis größter Sekundenwert (Spitzen)</span>
+      <span><i style="background:var(--spitzen);height:1px"></i>kleinster bis größter Sekundenwert (Spitzen)</span>
       <span><i style="background:var(--pv);height:4px"></i>PV</span>
       <span><i style="background:var(--pv-ost);height:2px"></i>PV Ost</span>
       <span><i style="background:var(--pv-west);height:2px"></i>PV West</span>
@@ -204,7 +204,7 @@ function chart(box, series) {
       }
       // Umrandung, damit auch eine einzelne Spitzen-Sekunde (sehr schmal) sichtbar ist
       const c = s.bandColor || s.color;
-      el("path", { d: top + bot + "Z", fill: c, "fill-opacity": 0.85, stroke: c, "stroke-width": 1, "stroke-linejoin": "round" }, svg);
+      el("path", { d: top + bot + "Z", fill: c, "fill-opacity": 0.35, stroke: c, "stroke-width": 0.6, "stroke-linejoin": "round" }, svg);
     }
   }
 
