@@ -6,7 +6,7 @@
 <title>AMIS-Daten</title>
 <style>
   :root { --bg: #e4e6e9; --card: #fff; --text: #1f2328; --muted: #5f6670; --line: #d0d4d9;
-          --saldo: #1f3fd6; --bezug: #e0201b; --speisung: #7a7a00; --spitzen: #1b6b2a; --accent: #1f3fd6; }
+          --saldo: #1f3fd6; --bezug: #e0201b; --speisung: #7a7a00; --spitzen: #1b6b2a; --pv: #0b4f1a; --pv-ost: #d62020; --pv-west: #2a9fe0; --ertrag: #1f3fd6; --accent: #1f3fd6; }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 16px; background: var(--bg); color: var(--text);
          font: 15px/1.4 system-ui, "Segoe UI", sans-serif; }
@@ -22,7 +22,7 @@
   .chart .tip { position: absolute; pointer-events: none; background: rgba(255,255,255,.95);
                 border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px;
                 font-size: 13px; white-space: nowrap; display: none; }
-  .legend { display: flex; gap: 18px; justify-content: center; font-size: 13px; margin-top: 4px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: center; font-size: 13px; margin-top: 4px; }
   .legend i { display: inline-block; width: 22px; height: 3px; vertical-align: middle; margin-right: 6px; }
   .axis text { fill: var(--muted); font-size: 12px; }
   .grid line { stroke: var(--line); stroke-width: 1; }
@@ -57,6 +57,9 @@
     <div class="legend">
       <span><i style="background:var(--saldo)"></i>Saldo (kW, Mittel je 30 s)</span>
       <span><i style="background:var(--spitzen);height:10px"></i>kleinster bis größter Sekundenwert (Spitzen)</span>
+      <span><i style="background:var(--pv);height:4px"></i>PV</span>
+      <span><i style="background:var(--pv-ost);height:2px"></i>PV Ost</span>
+      <span><i style="background:var(--pv-west);height:2px"></i>PV West</span>
     </div>
   </div>
 
@@ -66,6 +69,7 @@
     <div class="legend">
       <span><i style="background:var(--bezug)"></i>Tagesbezug (kWh)</span>
       <span><i style="background:var(--speisung)"></i>Tagesspeisung (kWh)</span>
+      <span><i style="background:var(--ertrag)"></i>PV-Ertrag heute (kWh)</span>
     </div>
   </div>
 
@@ -123,6 +127,7 @@ const fmt = (v, d) => v.toLocaleString("de-AT", { minimumFractionDigits: d, maxi
 const hhmm = (s) => String(Math.floor(s / 3600)).padStart(2, "0") + ":" + String(Math.floor(s % 3600 / 60)).padStart(2, "0");
 const NS = "http://www.w3.org/2000/svg";
 const GAP = 90; // Sekunden ohne Wert: Linie unterbrechen
+const PV_GAP = 1200; // PV kommt nur alle 5 min
 
 let days = [];          // aus /api/tage
 let shown = null;       // angezeigter Tag
@@ -205,20 +210,26 @@ function chart(box, series) {
 
   for (const s of series) {
     let d = "", prev = null;
-    for (const [t, v] of s.pts) {
-      d += (prev === null || t - prev > GAP ? "M" : "L") + X(t).toFixed(1) + "," + Y(v).toFixed(1);
+    const gap = s.gap || GAP;
+    s.pts.forEach(([t, v], i) => {
+      const start = prev === null || t - prev > gap;
+      d += (start ? "M" : "L") + X(t).toFixed(1) + "," + Y(v).toFixed(1);
+      // einzelner Wert ohne Nachbarn (z. B. erster PV-Wert): als Punkt zeigen
+      const next = s.pts[i + 1];
+      if (start && (!next || next[0] - t > gap))
+        el("circle", { cx: X(t), cy: Y(v), r: Math.max(2, (s.width || 1.6) * 0.9), fill: s.color }, svg);
       prev = t;
-    }
-    el("path", { d, fill: "none", stroke: s.color, "stroke-width": 1.6, "stroke-linejoin": "round" }, svg);
+    });
+    el("path", { d, fill: "none", stroke: s.color, "stroke-width": s.width || 1.6, "stroke-linejoin": "round" }, svg);
   }
 
   // Wert unter dem Mauszeiger
   const cursor = el("line", { y1: T, y2: H - B, stroke: "#8a9099", "stroke-dasharray": "3 3", visibility: "hidden" }, svg);
-  const near = (pts, t) => {
+  const near = (pts, t, gap = GAP) => {
     let lo = 0, hi = pts.length - 1;
     while (lo < hi) { const m = (lo + hi) >> 1; if (pts[m][0] < t) lo = m + 1; else hi = m; }
     const c = [pts[lo], pts[lo - 1]].filter(Boolean).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
-    return c && Math.abs(c[0] - t) <= GAP ? c : null;
+    return c && Math.abs(c[0] - t) <= gap ? c : null;
   };
   svg.addEventListener("mousemove", (ev) => {
     const r = svg.getBoundingClientRect();
@@ -226,7 +237,7 @@ function chart(box, series) {
     const t = ((px - L) / (W - L - R)) * 86400;
     if (t < 0 || t > 86400) { tip.style.display = "none"; cursor.setAttribute("visibility", "hidden"); return; }
     const lines = series.flatMap((s) => {
-      const p = near(s.pts, t);
+      const p = near(s.pts, t, s.gap || GAP);
       if (!p) return [];
       const out = [`${s.name}: <b>${fmt(p[1], 3)}</b> ${s.unit}`];
       const b = s.band && s.band.find((x) => x[0] === p[0]);
@@ -255,15 +266,22 @@ async function showDay(day) {
 
 function drawCharts() {
   if (!verlauf) return;
+  const pv = verlauf.pv || [];
   const p = verlauf.punkte; // [sek, saldo_kw, tagesbezug_kwh, tagesspeisung_kwh, saldo_min_kw, saldo_max_kw]
   $("t-saldo").textContent = `Saldo ${shown}`;
   $("t-tag").textContent = `Tagesbezug und Tagesspeisung ${shown}`;
   chart($("c-saldo"), [{ name: "Saldo", unit: "kW", color: "var(--saldo)", bandColor: "var(--spitzen)",
     pts: p.filter((x) => x[1] !== null).map((x) => [x[0], x[1]]),
-    band: p.filter((x) => x[4] != null && x[5] != null).map((x) => [x[0], x[4], x[5]]) }]);
+    band: p.filter((x) => x[4] != null && x[5] != null).map((x) => [x[0], x[4], x[5]]) },
+    // PV aus der SolaX-Cloud, alle 5 min: [sek, PV kW, Ost kW, West kW, Ertrag kWh]
+    { name: "PV", unit: "kW", color: "var(--pv)", width: 3, gap: PV_GAP, pts: pv.map((x) => [x[0], x[1]]) },
+    { name: "PV Ost", unit: "kW", color: "var(--pv-ost)", width: 1, gap: PV_GAP, pts: pv.map((x) => [x[0], x[2]]) },
+    { name: "PV West", unit: "kW", color: "var(--pv-west)", width: 1, gap: PV_GAP, pts: pv.map((x) => [x[0], x[3]]) },
+  ]);
   chart($("c-tag"), [
     { name: "Tagesbezug", unit: "kWh", color: "var(--bezug)", pts: p.filter((x) => x[2] !== null).map((x) => [x[0], x[2]]) },
     { name: "Tagesspeisung", unit: "kWh", color: "var(--speisung)", pts: p.filter((x) => x[3] !== null).map((x) => [x[0], x[3]]) },
+    { name: "PV-Ertrag heute", unit: "kWh", color: "var(--ertrag)", gap: PV_GAP, pts: pv.map((x) => [x[0], x[4]]) },
   ]);
 }
 

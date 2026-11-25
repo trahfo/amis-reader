@@ -5,6 +5,8 @@ After=network-online.target amis-logger.service
 [Service]
 User=pi
 WorkingDirectory=/opt/amis
+# Zugang zur SolaX-Cloud fuer die PV-Linie (SOLAX_TOKEN, SOLAX_SN), nur auf dem Pi
+EnvironmentFile=-/etc/amis-pv.env
 ExecStart=/opt/amis/amis api
 Restart=always
 RestartSec=5

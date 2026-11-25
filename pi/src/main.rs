@@ -4,6 +4,7 @@
 mod api;
 mod db;
 mod loeschen;
+mod pv;
 mod logger;
 mod rest;
 

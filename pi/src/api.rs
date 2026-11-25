@@ -27,13 +27,15 @@ use chrono::NaiveDate;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 
-use crate::db;
+use crate::{db, pv};
 
 struct AppState {
     path: String,
     con: Mutex<Connection>,
     /// Zusammenfassungen abgeschlossener Tage (aendern sich nicht mehr)
     cache: Mutex<HashMap<NaiveDate, Value>>,
+    /// PV-Werte des laufenden Tages aus der SolaX-Cloud (nur fuer die Diagramme)
+    pv: pv::Shared,
 }
 
 type Shared = Arc<AppState>;
@@ -377,7 +379,16 @@ async fn verlauf_h(State(s): State<Shared>, Path(day): Path<String>) -> Response
         );
     };
     blocking(s, move |s| {
-        Ok(json_resp(StatusCode::OK, &verlauf(&lock(&s.con), day)?))
+        let mut v = verlauf(&lock(&s.con), day)?;
+        // PV nur fuer den laufenden Tag: [Sekunde, PV kW, PV Ost kW, PV West kW, Ertrag kWh]
+        let g = lock(&s.pv);
+        if g.tag == Some(day) {
+            #[allow(clippy::cast_precision_loss)]
+            let k = |w: i64| round3(w as f64 / 1000.0);
+            v["pv"] = g.punkte.iter().map(|p| json!([p[0], k(p[1]), k(p[2]), k(p[3]), k(p[4])])).collect();
+        }
+        drop(g);
+        Ok(json_resp(StatusCode::OK, &v))
     })
     .await
 }
@@ -428,7 +439,14 @@ pub async fn run() -> Result<()> {
         path,
         con: Mutex::new(con),
         cache: Mutex::new(HashMap::new()),
+        pv: pv::Shared::default(),
     });
+    match pv::Settings::from_env() {
+        Some(cfg) => {
+            tokio::spawn(pv::run(cfg, state.pv.clone()));
+        }
+        None => println!("PV: SOLAX_TOKEN/SOLAX_SN nicht gesetzt - keine PV-Werte"),
+    }
     let app = Router::new()
         .route("/", get(index))
         .route("/api/tage", get(tage))
