@@ -7,6 +7,8 @@
 //!   /api/aktuell              letzter Messwert
 //!   /api/status               freier RAM, freier Platz SD-Karte, Datenbankgroesse
 //!   /api/verlauf/JJJJ-MM-TT   Tagesverlauf in 30-s-Schritten (Diagramme)
+//!   /api/tageszeit/JJJJ-MM-TT/hh:mm:ss  Zaehlerstaende der naechstgelegenen Sekunde
+//!                             als Text "Datum;Zeit;Bezug kWh;Einspeisung kWh"
 //!   DELETE /api/tag/JJJJ-MM-TT  einen Tag loeschen (nie heute oder gestern)
 
 use std::{
@@ -23,7 +25,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveTime};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 
@@ -240,6 +242,29 @@ fn day_csv(con: &Connection, day: NaiveDate) -> Result<String> {
     Ok(out)
 }
 
+/// Zaehlerstaende der Sekunde, die `ts` am naechsten liegt (bei Gleichstand die fruehere):
+/// "JJJJ-MM-TT;hh:mm:ss;Bezug kWh;Einspeisung kWh"
+fn nearest_line(con: &Connection, ts: i64) -> Result<Option<String>> {
+    type Z = (i64, Option<i64>, Option<i64>);
+    let mut best: Option<Z> = None;
+    for sql in [
+        "SELECT ts, bezug_wh, speisung_wh FROM messwerte WHERE ts <= ?1 ORDER BY ts DESC LIMIT 1",
+        "SELECT ts, bezug_wh, speisung_wh FROM messwerte WHERE ts > ?1 ORDER BY ts LIMIT 1",
+    ] {
+        let c: Option<Z> = con
+            .query_row(sql, [ts], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()?;
+        if let Some(c) = c
+            && best.is_none_or(|b| (c.0 - ts).abs() < (b.0 - ts).abs())
+        {
+            best = Some(c);
+        }
+    }
+    Ok(best.map(|(t, b, s)| {
+        format!("{};{};{}", db::ts_text(t).replace(' ', ";"), num(kilo(b)), num(kilo(s)))
+    }))
+}
+
 fn row_json(r: &db::Row) -> Value {
     let mut m = serde_json::Map::new();
     m.insert("ts".into(), json!(r[0]));
@@ -393,6 +418,30 @@ async fn verlauf_h(State(s): State<Shared>, Path(day): Path<String>) -> Response
     .await
 }
 
+/// Zaehlerstaende zur naechstgelegenen Sekunde als Text, z. B.
+/// GET /api/tageszeit/2026-11-27/12:30:00 -> "2026-11-27;12:30:00;66699.366;1234.5"
+async fn tageszeit(State(s): State<Shared>, Path((day, time)): Path<(String, String)>) -> Response {
+    let t = NaiveTime::parse_from_str(&time, "%H:%M:%S")
+        .or_else(|_| NaiveTime::parse_from_str(&time, "%H:%M"))
+        .ok();
+    let Some(ts) = day
+        .parse::<NaiveDate>()
+        .ok()
+        .zip(t)
+        .map(|(d, t)| d.and_time(t).and_utc().timestamp())
+    else {
+        return json_resp(
+            StatusCode::BAD_REQUEST,
+            &json!({ "fehler": "Adresse wie /api/tageszeit/2026-11-27/12:30:00" }),
+        );
+    };
+    blocking(s, move |s| match nearest_line(&lock(&s.con), ts)? {
+        Some(line) => Ok(([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], line).into_response()),
+        None => Ok(json_resp(StatusCode::NOT_FOUND, &json!({ "fehler": "keine Messwerte" }))),
+    })
+    .await
+}
+
 /// Einen ganzen Tag loeschen; heute und gestern nie.
 async fn tag_loeschen(State(s): State<Shared>, Path(day): Path<String>) -> Response {
     let Ok(day) = day.parse::<NaiveDate>() else {
@@ -454,6 +503,7 @@ pub async fn run() -> Result<()> {
         .route("/api/status", get(status_h))
         .route("/api/tag/{file}", get(tag).delete(tag_loeschen))
         .route("/api/verlauf/{day}", get(verlauf_h))
+        .route("/api/tageszeit/{day}/{time}", get(tageszeit))
         .fallback(not_found)
         .with_state(state);
     let port: u16 = std::env::var("API_PORT")
@@ -508,6 +558,13 @@ mod tests {
         assert_eq!(p[0], json!([0, 1.015, 0.029, 0.0, 1.0, 1.029]));
         assert_eq!(p[1], json!([30, 1.045, 0.059, 0.0, 1.03, 1.059]));
         assert_eq!(p[2], json!([3600, -0.4, 2.0, 0.0, -0.4, -0.4]));
+
+        // naechstgelegene Sekunde: exakt, davor, Gleichstand -> frueher, in der Luecke
+        assert_eq!(nearest_line(&con, a + 5)?.as_deref(), Some("2026-11-08;00:00:05;10.005;0.5"));
+        assert_eq!(nearest_line(&con, a - 100)?.as_deref(), Some("2026-11-07;23:59:59;10.0;0.5"));
+        assert_eq!(nearest_line(&con, a + 1829)?.as_deref(), Some("2026-11-08;00:00:59;10.059;0.5"));
+        assert_eq!(nearest_line(&con, a + 1830)?.as_deref(), Some("2026-11-08;01:00:00;12.0;0.5"));
+        assert_eq!(nearest_line(&con, a + 99_999)?.as_deref(), Some("2026-11-08;01:00:00;12.0;0.5"));
 
         // nur der Tag selbst wird geloescht, nicht der Vortag
         assert_eq!(db::delete_range(&con, a, a + 86_400)?, 61);

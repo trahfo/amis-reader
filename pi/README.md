@@ -87,6 +87,7 @@ publish `amis/zaehler`, Last Will `amis/status`.
 | http://depot.local:8001/api/tage | alle Tage mit Anzahl Sekunden und Lücken |
 | http://depot.local:8001/api/tag/2026-11-09.csv | Tagesdatei wie bisher (`Zeit;Bezug;Speisung;…`) |
 | http://depot.local:8001/api/tag/2026-11-09.json | Tageswerte als JSON |
+| http://depot.local:8001/api/tageszeit/2026-11-27/12:30:00 | Zählerstände der nächstgelegenen Sekunde als Text , z. B.  (Zeit auch ) |
 | http://depot.local:8001/api/aktuell | letzter Messwert |
 | http://depot.local:8001/api/status | freier RAM, freier Platz SD-Karte, Datenbankgröße |
 
