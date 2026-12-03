@@ -106,6 +106,7 @@
       <tr><td><code>/api/tag/JJJJ-MM-TT.csv</code></td><td>Tagesdatei wie bisher (<code>Zeit;Bezug;Speisung;…</code>)</td></tr>
       <tr><td><code>/api/tag/JJJJ-MM-TT.json</code></td><td>alle Sekundenwerte eines Tages als JSON</td></tr>
       <tr><td><code>/api/verlauf/JJJJ-MM-TT</code></td><td>Tagesverlauf in 30-s-Schritten (für die Diagramme)</td></tr>
+      <tr><td><code>/api/tageszeit/JJJJ-MM-TT/hh:mm:ss</code></td><td>Zählerstände der nächstgelegenen Sekunde als Text (<code>Datum;Zeit;Bezug kWh;Einspeisung kWh</code>), Zeit auch <code>hh:mm</code></td></tr>
       <tr><td><a href="/api/aktuell">/api/aktuell</a></td><td>letzter Messwert</td></tr>
       <tr><td><a href="/api/status">/api/status</a></td><td>freier RAM, freier Platz SD-Karte, Datenbankgröße</td></tr>
       <tr><td><code>DELETE /api/tag/JJJJ-MM-TT</code></td><td>einen Tag löschen (wie der Papierkorb oben)</td></tr>
@@ -113,6 +114,7 @@
     <p class="muted" style="margin:10px 0 4px">Am PC (PowerShell):</p>
     <table class="cmds">
       <tr><td><code>curl.exe -o C:\so\strom\<span class="d">2026-11-10</span>.csv http://depot.local:8001/api/tag/<span class="d">2026-11-10</span>.csv</code></td><td>Tagesdatei speichern</td></tr>
+      <tr><td><code>curl.exe -s http://depot.local:8001/api/tageszeit/<span class="d">2026-11-10</span>/12:00:00</code></td><td>Zählerstände um 12:00 abfragen</td></tr>
       <tr><td><code>wsl ssh -t pi@10.0.0.59 amis-loeschen 2026-01-01</code></td><td>alles vor einem Datum löschen, zeigt freien Speicher</td></tr>
       <tr><td><code>wsl ssh pi@10.0.0.59 amis-neustart</code></td><td>AMIS-Reader neu starten</td></tr>
       <tr><td><code>wsl ssh pi@10.0.0.59 journalctl -u amis-logger --since today -o short-iso --no-pager</code></td><td>Protokoll des Loggers</td></tr>
